@@ -61,11 +61,10 @@
       border: none;
       border-radius: 8px;
       cursor: pointer;
-      display: none; /* 上傳圖片後才顯示 */
+      display: none;
     }
     .toggle-bg-btn:hover { background: #555; }
 
-    /* 技能施放區 */
     .skills-container {
       display: flex;
       justify-content: center;
@@ -91,7 +90,6 @@
       cursor: not-allowed;
     }
 
-    /* 怪物容器 */
     #monster {
       width: 240px;
       height: 240px;
@@ -103,13 +101,14 @@
       align-items: center;
       justify-content: center;
       font-size: 95px;
+      overflow: hidden;
       position: relative;
       transition: transform 0.1s, filter 0.1s;
     }
-    /* 去背模式：隱藏外框與底色，讓去背角色直接懸浮 */
     #monster.transparent-mode {
       background: transparent;
       border: none;
+      overflow: visible;
     }
     #monsterImg {
       width: 100%;
@@ -119,7 +118,6 @@
       transition: filter 0.1s;
     }
 
-    /* 受擊特效（同時支援方框與去背角色發光輪廓） */
     .hit-normal {
       transform: scale(0.9) rotate(4deg);
       filter: drop-shadow(0 0 20px #e94560) brightness(1.4);
@@ -202,7 +200,6 @@
     </div>
   </div>
 
-  <!-- 怪物顯示區塊 -->
   <div id="monster">
     <span id="defaultEmoji">👾</span>
     <img id="monsterImg" alt="自訂怪獸">
@@ -221,14 +218,17 @@
   <h2 id="log">揮動 M5Stack 發動普通攻擊！</h2>
   <div id="debugBox">序列埠原始訊號監控：等待連線...</div>
 
-  <!-- 載入瀏覽器端 AI 自動去背模組 -->
-  <script type="module">
-    import { removeBackground } from 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/+esm';
+  <script>
+    let hp = 1000;
+    const maxHp = 1000;
+    let mp = 0;
+    const maxMp = 100;
 
     let originalImgUrl = '';
     let removedBgImgUrl = '';
     let isBgRemoved = true;
 
+    // === 1. 獨立圖片載入與動態 AI 去背（保證 100% 立即顯示圖片） ===
     document.getElementById('imageLoader').addEventListener('change', async function(e) {
       const file = e.target.files[0];
       if (!file) return;
@@ -237,21 +237,27 @@
       const monsterEl = document.getElementById('monster');
       const imgEl = document.getElementById('monsterImg');
 
-      // 先顯示原圖，讓玩家知道照片已載入
-      originalImgUrl = URL.createObjectURL(file);
-      imgEl.src = originalImgUrl;
-      imgEl.style.display = 'block';
-      document.getElementById('defaultEmoji').style.display = 'none';
-      monsterEl.classList.remove('transparent-mode');
+      // 步驟 A：先用標準 FileReader 立刻顯示原圖（0延遲）
+      const reader = new FileReader();
+      reader.onload = function(event) {
+        originalImgUrl = event.target.result;
+        imgEl.src = originalImgUrl;
+        imgEl.style.display = 'block';
+        document.getElementById('defaultEmoji').style.display = 'none';
+        monsterEl.classList.remove('transparent-mode');
+      };
+      reader.readAsDataURL(file);
 
-      logEl.innerText = '⏳ AI 正在自動去背中（首次載入約需 3~5 秒）...';
+      // 步驟 B：背景動態呼叫 AI 去背模組
+      logEl.innerText = '⏳ 圖片已載入！AI 正在背景自動去背中（首次需下載模型約 5 秒）...';
 
       try {
-        // 執行 AI 去背
+        const module = await import('https://esm.sh/@imgly/background-removal@1.4.5');
+        const removeBackground = module.removeBackground || module.default;
+        
         const imageBlob = await removeBackground(file);
         removedBgImgUrl = URL.createObjectURL(imageBlob);
         
-        // 替換成去背後的透明 PNG 並隱藏外框
         imgEl.src = removedBgImgUrl;
         monsterEl.classList.add('transparent-mode');
         isBgRemoved = true;
@@ -262,13 +268,12 @@
 
         logEl.innerText = '✨ AI 自動去背完成！準備開戰！';
       } catch (err) {
-        console.error('去背失敗:', err);
-        logEl.innerText = '⚠️ 去背處理失敗，已自動保留原圖顯示！';
+        console.error('去背失敗詳細原因:', err);
+        logEl.innerText = '⚠️ AI 去背無法連線（請確認網路或改用 GitHub 網址開啟），已保留原圖！';
       }
     });
 
-    // 提供一鍵切換「去背圖 / 原圖」功能
-    window.toggleOriginalImage = function() {
+    function toggleOriginalImage() {
       const monsterEl = document.getElementById('monster');
       const imgEl = document.getElementById('monsterImg');
       const toggleBtn = document.getElementById('toggleBgBtn');
@@ -286,15 +291,9 @@
         toggleBtn.innerText = '🔄 切換為原圖';
         isBgRemoved = true;
       }
-    };
-  </script>
+    }
 
-  <script>
-    let hp = 1000;
-    const maxHp = 1000;
-    let mp = 0;
-    const maxMp = 100;
-
+    // === 2. 技能與戰鬥邏輯 ===
     const skills = {
       'FIREBALL': {
         name: '爆裂火球',
@@ -381,6 +380,7 @@
       if (e.key === '2') castSkill('THUNDER');
     });
 
+    // === 3. 連接 M5Stack USB Serial ===
     document.getElementById('connectBtn').addEventListener('click', async () => {
       try {
         const port = await navigator.serial.requestPort();
