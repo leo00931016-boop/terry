@@ -25,11 +25,11 @@
     .top-controls {
       display: flex;
       justify-content: center;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
     }
     button.connect-btn {
-      padding: 12px 22px;
+      padding: 12px 20px;
       font-size: 15px;
       font-weight: bold;
       background: #e94560;
@@ -40,9 +40,8 @@
     }
     button.connect-btn:hover { background: #ff5e78; }
 
-    /* 自訂圖片上傳按鈕樣式 */
     .upload-btn {
-      padding: 12px 22px;
+      padding: 12px 20px;
       font-size: 15px;
       font-weight: bold;
       background: #3a86ff;
@@ -52,6 +51,19 @@
       display: inline-block;
     }
     .upload-btn:hover { background: #5c9dff; }
+
+    .toggle-bg-btn {
+      padding: 12px 16px;
+      font-size: 14px;
+      font-weight: bold;
+      background: #444;
+      color: #ddd;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      display: none; /* 上傳圖片後才顯示 */
+    }
+    .toggle-bg-btn:hover { background: #555; }
 
     /* 技能施放區 */
     .skills-container {
@@ -79,10 +91,10 @@
       cursor: not-allowed;
     }
 
-    /* 怪物容器（支援 Emoji 或自訂圖片） */
+    /* 怪物容器 */
     #monster {
-      width: 220px;
-      height: 220px;
+      width: 240px;
+      height: 240px;
       background: #0f3460;
       border: 4px solid #e94560;
       border-radius: 24px;
@@ -90,45 +102,35 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 90px;
-      overflow: hidden;
+      font-size: 95px;
       position: relative;
-      transition: transform 0.1s, background 0.1s, box-shadow 0.15s;
+      transition: transform 0.1s, filter 0.1s;
+    }
+    /* 去背模式：隱藏外框與底色，讓去背角色直接懸浮 */
+    #monster.transparent-mode {
+      background: transparent;
+      border: none;
     }
     #monsterImg {
       width: 100%;
       height: 100%;
-      object-fit: cover; /* 若希望完整顯示不裁切可改成 contain */
-      display: none;     /* 預設隱藏，上傳圖片後自動顯示 */
-    }
-    /* 受擊時的紅色閃光遮罩（讓照片受擊時也有明顯閃紅效果） */
-    #hitOverlay {
-      position: absolute;
-      inset: 0;
-      background: transparent;
-      pointer-events: none;
-      transition: background 0.1s;
+      object-fit: contain;
+      display: none;
+      transition: filter 0.1s;
     }
 
+    /* 受擊特效（同時支援方框與去背角色發光輪廓） */
     .hit-normal {
       transform: scale(0.9) rotate(4deg);
-    }
-    .hit-normal #hitOverlay {
-      background: rgba(233, 69, 96, 0.55);
+      filter: drop-shadow(0 0 20px #e94560) brightness(1.4);
     }
     .hit-fire {
       transform: scale(0.8) rotate(-8deg);
-      box-shadow: 0 0 40px #ff9f1c;
-    }
-    .hit-fire #hitOverlay {
-      background: rgba(255, 159, 28, 0.65);
+      filter: drop-shadow(0 0 30px #ff9f1c) sepia(1) saturate(5) hue-rotate(-20deg);
     }
     .hit-thunder {
       transform: scale(0.75) rotate(8deg);
-      box-shadow: 0 0 50px #00bbf9;
-    }
-    .hit-thunder #hitOverlay {
-      background: rgba(0, 187, 249, 0.65);
+      filter: drop-shadow(0 0 35px #00bbf9) brightness(1.8) hue-rotate(180deg);
     }
 
     .bar-wrapper {
@@ -179,9 +181,10 @@
     <div class="top-controls">
       <button id="connectBtn" class="connect-btn">🔌 連接 M5Stack (USB)</button>
       
-      <!-- 隱藏原生 file input，改用美觀的 label 按鈕觸發 -->
-      <label for="imageLoader" class="upload-btn">🖼️ 自訂怪獸圖片</label>
+      <label for="imageLoader" class="upload-btn">🖼️ 自訂怪獸圖片 (自動去背)</label>
       <input type="file" id="imageLoader" accept="image/*" style="display: none;">
+
+      <button id="toggleBgBtn" class="toggle-bg-btn" onclick="toggleOriginalImage()">🔄 顯示原圖</button>
     </div>
 
     <p id="status">狀態：尚未連接（揮動 M5Stack 發動普通攻擊並累積能量）</p>
@@ -203,7 +206,6 @@
   <div id="monster">
     <span id="defaultEmoji">👾</span>
     <img id="monsterImg" alt="自訂怪獸">
-    <div id="hitOverlay"></div>
   </div>
 
   <div class="bar-wrapper">
@@ -219,27 +221,79 @@
   <h2 id="log">揮動 M5Stack 發動普通攻擊！</h2>
   <div id="debugBox">序列埠原始訊號監控：等待連線...</div>
 
+  <!-- 載入瀏覽器端 AI 自動去背模組 -->
+  <script type="module">
+    import { removeBackground } from 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/+esm';
+
+    let originalImgUrl = '';
+    let removedBgImgUrl = '';
+    let isBgRemoved = true;
+
+    document.getElementById('imageLoader').addEventListener('change', async function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const logEl = document.getElementById('log');
+      const monsterEl = document.getElementById('monster');
+      const imgEl = document.getElementById('monsterImg');
+
+      // 先顯示原圖，讓玩家知道照片已載入
+      originalImgUrl = URL.createObjectURL(file);
+      imgEl.src = originalImgUrl;
+      imgEl.style.display = 'block';
+      document.getElementById('defaultEmoji').style.display = 'none';
+      monsterEl.classList.remove('transparent-mode');
+
+      logEl.innerText = '⏳ AI 正在自動去背中（首次載入約需 3~5 秒）...';
+
+      try {
+        // 執行 AI 去背
+        const imageBlob = await removeBackground(file);
+        removedBgImgUrl = URL.createObjectURL(imageBlob);
+        
+        // 替換成去背後的透明 PNG 並隱藏外框
+        imgEl.src = removedBgImgUrl;
+        monsterEl.classList.add('transparent-mode');
+        isBgRemoved = true;
+
+        const toggleBtn = document.getElementById('toggleBgBtn');
+        toggleBtn.style.display = 'inline-block';
+        toggleBtn.innerText = '🔄 切換為原圖';
+
+        logEl.innerText = '✨ AI 自動去背完成！準備開戰！';
+      } catch (err) {
+        console.error('去背失敗:', err);
+        logEl.innerText = '⚠️ 去背處理失敗，已自動保留原圖顯示！';
+      }
+    });
+
+    // 提供一鍵切換「去背圖 / 原圖」功能
+    window.toggleOriginalImage = function() {
+      const monsterEl = document.getElementById('monster');
+      const imgEl = document.getElementById('monsterImg');
+      const toggleBtn = document.getElementById('toggleBgBtn');
+
+      if (!removedBgImgUrl) return;
+
+      if (isBgRemoved) {
+        imgEl.src = originalImgUrl;
+        monsterEl.classList.remove('transparent-mode');
+        toggleBtn.innerText = '✨ 切換為去背圖';
+        isBgRemoved = false;
+      } else {
+        imgEl.src = removedBgImgUrl;
+        monsterEl.classList.add('transparent-mode');
+        toggleBtn.innerText = '🔄 切換為原圖';
+        isBgRemoved = true;
+      }
+    };
+  </script>
+
   <script>
     let hp = 1000;
     const maxHp = 1000;
     let mp = 0;
     const maxMp = 100;
-
-    // === 處理使用者從圖庫上傳自訂怪獸照片 ===
-    document.getElementById('imageLoader').addEventListener('change', function(e) {
-      const file = e.target.files[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = function(event) {
-        const img = document.getElementById('monsterImg');
-        img.src = event.target.result;
-        img.style.display = 'block';
-        document.getElementById('defaultEmoji').style.display = 'none';
-        document.getElementById('log').innerText = '✨ 已更換自訂怪獸圖片！準備開戰！';
-      };
-      reader.readAsDataURL(file);
-    });
 
     const skills = {
       'FIREBALL': {
@@ -247,16 +301,14 @@
         icon: '🔥',
         damage: 250,
         mpCost: 30,
-        hitClass: 'hit-fire',
-        borderColor: '#ff9f1c'
+        hitClass: 'hit-fire'
       },
       'THUNDER': {
         name: '雷霆萬鈞',
         icon: '⚡',
         damage: 550,
         mpCost: 60,
-        hitClass: 'hit-thunder',
-        borderColor: '#00bbf9'
+        hitClass: 'hit-thunder'
       }
     };
 
@@ -265,7 +317,7 @@
       const mpGain = Math.min(30, Math.round(power * 3));
       
       mp = Math.min(maxMp, mp + mpGain);
-      applyDamage(damage, 'hit-normal', '#e94560');
+      applyDamage(damage, 'hit-normal');
       updateUI();
 
       document.getElementById('log').innerText = 
@@ -283,18 +335,17 @@
       }
 
       mp -= skill.mpCost;
-      applyDamage(skill.damage, skill.hitClass, skill.borderColor);
+      applyDamage(skill.damage, skill.hitClass);
       updateUI();
 
       document.getElementById('log').innerText = 
         `${skill.icon} 結印發動【${skill.name}】！轟出 ${skill.damage} 點暴擊傷害！`;
     }
 
-    function applyDamage(damage, hitClass, borderColor) {
+    function applyDamage(damage, hitClass) {
       hp = Math.max(0, hp - damage);
       
       const monster = document.getElementById('monster');
-      monster.style.borderColor = borderColor;
       monster.classList.add(hitClass);
       
       const shake = hitClass === 'hit-normal' ? 10 : 24;
