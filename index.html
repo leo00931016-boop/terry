@@ -229,94 +229,9 @@
     let isBgRemoved = true;
 
     // === 1. 獨立圖片載入與動態 AI 去背（保證 100% 立即顯示圖片） ===
- // === 1. 純原生 Canvas 智慧去背（免聯網、0延遲、100% 穩定運作） ===
-    function smartRemoveBackground(imgElement) {
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      canvas.width = imgElement.naturalWidth;
-      canvas.height = imgElement.naturalHeight;
-      ctx.drawImage(imgElement, 0, 0);
-
-      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const data = imgData.data;
-      const w = canvas.width;
-      const h = canvas.height;
-
-      // 取樣四個角落的顏色作為背景基準色（取左上角像素）
-      const bgR = data[0], bgG = data[1], bgB = data[2];
-      const tolerance = 45; // 色彩容許誤差值（可過濾漸層或壓縮雜訊）
-
-      // 使用 BFS 洪水填充從四個邊緣向內消除相連背景（保護角色內部同色區塊不被誤刪）
-      const visited = new Uint8Array(w * h);
-      const queue = [];
-
-      // 將圖片四條邊界的像素加入起點
-      for (let x = 0; x < w; x++) {
-        queue.push(x, (h - 1) * w + x);
-      }
-      for (let y = 0; y < h; y++) {
-        queue.push(y * w, y * w + (w - 1));
-      }
-
-      while (queue.length > 0) {
-        const idx = queue.pop();
-        if (visited[idx]) continue;
-        visited[idx] = 1;
-
-        const p = idx * 4;
-        const r = data[p], g = data[p + 1], b = data[p + 2];
-
-        // 計算與背景色的歐氏距離
-        const dist = Math.sqrt((r - bgR) ** 2 + (g - bgG) ** 2 + (b - bgB) ** 2);
-        if (dist <= tolerance) {
-          data[p + 3] = 0; // 將 Alpha 設為 0（變透明）
-
-          const x = idx % w;
-          const y = (idx / w) | 0;
-          if (x > 0) queue.push(idx - 1);
-          if (x < w - 1) queue.push(idx + 1);
-          if (y > 0) queue.push(idx - w);
-          if (y < h - 1) queue.push(idx + w);
-        }
-      }
-
-      ctx.putImageData(imgData, 0, 0);
-      return canvas.toDataURL('image/png');
-    }
-
-    document.getElementById('imageLoader').addEventListener('change', function(e) {
+    document.getElementById('imageLoader').addEventListener('change', async function(e) {
       const file = e.target.files[0];
       if (!file) return;
-
-      const logEl = document.getElementById('log');
-      const monsterEl = document.getElementById('monster');
-      const imgEl = document.getElementById('monsterImg');
-
-      const reader = new FileReader();
-      reader.onload = function(event) {
-        originalImgUrl = event.target.result;
-        
-        // 建立暫存 Image 物件讀取原始像素並執行瞬間去背
-        const tempImg = new Image();
-        tempImg.onload = function() {
-          removedBgImgUrl = smartRemoveBackground(tempImg);
-          
-          imgEl.src = removedBgImgUrl;
-          imgEl.style.display = 'block';
-          document.getElementById('defaultEmoji').style.display = 'none';
-          monsterEl.classList.add('transparent-mode');
-          isBgRemoved = true;
-
-          const toggleBtn = document.getElementById('toggleBgBtn');
-          toggleBtn.style.display = 'inline-block';
-          toggleBtn.innerText = '🔄 切換為原圖';
-
-          logEl.innerText = '✨ 瞬間去背完成！準備開戰！';
-        };
-        tempImg.src = originalImgUrl;
-      };
-      reader.readAsDataURL(file);
-    });
 
       const logEl = document.getElementById('log');
       const monsterEl = document.getElementById('monster');
@@ -340,10 +255,7 @@
         const module = await import('https://esm.sh/@imgly/background-removal@1.4.5');
         const removeBackground = module.removeBackground || module.default;
         
-       const imageBlob = await removeBackground(file, {
-  model: 'isnet_quint8', // 改用輕量量化模型，下載與運算速度快 4~5 倍
-  output: { format: 'image/png', quality: 0.8 }
-});
+        const imageBlob = await removeBackground(file);
         removedBgImgUrl = URL.createObjectURL(imageBlob);
         
         imgEl.src = removedBgImgUrl;
