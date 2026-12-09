@@ -18,7 +18,7 @@
       background: #1e1e2e;
       border-radius: 12px;
       padding: 20px;
-      max-width: 650px;
+      max-width: 680px;
       margin: 0 auto 20px auto;
       box-shadow: 0 4px 15px rgba(0,0,0,0.5);
     }
@@ -29,8 +29,8 @@
       flex-wrap: wrap;
     }
     button.connect-btn {
-      padding: 12px 20px;
-      font-size: 15px;
+      padding: 12px 18px;
+      font-size: 14px;
       font-weight: bold;
       background: #e94560;
       color: white;
@@ -38,11 +38,23 @@
       border-radius: 8px;
       cursor: pointer;
     }
-    button.connect-btn:hover { background: #ff5e78; }
+    button.connect-btn:hover { opacity: 0.9; }
+
+    button.ble-btn {
+      padding: 12px 18px;
+      font-size: 14px;
+      font-weight: bold;
+      background: #8338ec;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    button.ble-btn:hover { background: #9b5de5; }
 
     .upload-btn {
-      padding: 12px 20px;
-      font-size: 15px;
+      padding: 12px 18px;
+      font-size: 14px;
       font-weight: bold;
       background: #3a86ff;
       color: white;
@@ -165,7 +177,7 @@
       background: #000;
       padding: 10px;
       border-radius: 6px;
-      max-width: 650px;
+      max-width: 680px;
       margin-left: auto;
       margin-right: auto;
     }
@@ -177,7 +189,8 @@
 
   <div class="panel">
     <div class="top-controls">
-      <button id="connectBtn" class="connect-btn">🔌 連接 M5Stack (USB)</button>
+      <button id="bleConnectBtn" class="ble-btn">📡 藍牙無線連接 M5Stack</button>
+      <button id="connectBtn" class="connect-btn">🔌 USB 備用連接</button>
       
       <label for="imageLoader" class="upload-btn">🖼️ 自訂怪獸圖片 (自動去背)</label>
       <input type="file" id="imageLoader" accept="image/*" style="display: none;">
@@ -185,7 +198,7 @@
       <button id="toggleBgBtn" class="toggle-bg-btn" onclick="toggleOriginalImage()">🔄 顯示原圖</button>
     </div>
 
-    <p id="status">狀態：尚未連接（揮動 M5Stack 發動普通攻擊並累積能量）</p>
+    <p id="status">狀態：尚未連接（請開啟電腦藍牙並點擊紫色按鈕配對）</p>
     
     <div style="margin-top: 15px; color: #aaa;">
       特別招式（目前按鍵盤 <b>1</b> / <b>2</b> 鍵模擬 YOLO Pose 直接施放）：
@@ -216,7 +229,7 @@
   </div>
 
   <h2 id="log">揮動 M5Stack 發動普通攻擊！</h2>
-  <div id="debugBox">序列埠原始訊號監控：等待連線...</div>
+  <div id="debugBox">訊號監控：等待連線...</div>
 
   <script>
     let hp = 1000;
@@ -228,8 +241,58 @@
     let removedBgImgUrl = '';
     let isBgRemoved = true;
 
-    // === 1. 獨立圖片載入與動態 AI 去背（保證 100% 立即顯示圖片） ===
-    document.getElementById('imageLoader').addEventListener('change', async function(e) {
+    // === 1. 純原生 Canvas 智慧去背 ===
+    function smartRemoveBackground(imgElement) {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      canvas.width = imgElement.naturalWidth;
+      canvas.height = imgElement.naturalHeight;
+      ctx.drawImage(imgElement, 0, 0);
+
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const data = imgData.data;
+      const w = canvas.width;
+      const h = canvas.height;
+
+      const bgR = data[0], bgG = data[1], bgB = data[2];
+      const tolerance = 45;
+
+      const visited = new Uint8Array(w * h);
+      const queue = [];
+
+      for (let x = 0; x < w; x++) {
+        queue.push(x, (h - 1) * w + x);
+      }
+      for (let y = 0; y < h; y++) {
+        queue.push(y * w, y * w + (w - 1));
+      }
+
+      while (queue.length > 0) {
+        const idx = queue.pop();
+        if (visited[idx]) continue;
+        visited[idx] = 1;
+
+        const p = idx * 4;
+        const r = data[p], g = data[p + 1], b = data[p + 2];
+
+        const dist = Math.sqrt((r - bgR) ** 2 + (g - bgG) ** 2 + (b - bgB) ** 2);
+        if (dist <= tolerance) {
+          data[p + 3] = 0;
+
+          const x = idx % w;
+          const y = (idx / w) | 0;
+          if (x > 0) queue.push(idx - 1);
+          if (x < w - 1) queue.push(idx + 1);
+          if (y > 0) queue.push(idx - w);
+          if (y < h - 1) queue.push(idx + w);
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+      return canvas.toDataURL('image/png');
+    }
+
+    document.getElementById('imageLoader').addEventListener('change', function(e) {
       const file = e.target.files[0];
       if (!file) return;
 
@@ -237,40 +300,29 @@
       const monsterEl = document.getElementById('monster');
       const imgEl = document.getElementById('monsterImg');
 
-      // 步驟 A：先用標準 FileReader 立刻顯示原圖（0延遲）
       const reader = new FileReader();
       reader.onload = function(event) {
         originalImgUrl = event.target.result;
-        imgEl.src = originalImgUrl;
-        imgEl.style.display = 'block';
-        document.getElementById('defaultEmoji').style.display = 'none';
-        monsterEl.classList.remove('transparent-mode');
+        
+        const tempImg = new Image();
+        tempImg.onload = function() {
+          removedBgImgUrl = smartRemoveBackground(tempImg);
+          
+          imgEl.src = removedBgImgUrl;
+          imgEl.style.display = 'block';
+          document.getElementById('defaultEmoji').style.display = 'none';
+          monsterEl.classList.add('transparent-mode');
+          isBgRemoved = true;
+
+          const toggleBtn = document.getElementById('toggleBgBtn');
+          toggleBtn.style.display = 'inline-block';
+          toggleBtn.innerText = '🔄 切換為原圖';
+
+          logEl.innerText = '✨ 瞬間去背完成！準備開戰！';
+        };
+        tempImg.src = originalImgUrl;
       };
       reader.readAsDataURL(file);
-
-      // 步驟 B：背景動態呼叫 AI 去背模組
-      logEl.innerText = '⏳ 圖片已載入！AI 正在背景自動去背中（首次需下載模型約 5 秒）...';
-
-      try {
-        const module = await import('https://esm.sh/@imgly/background-removal@1.4.5');
-        const removeBackground = module.removeBackground || module.default;
-        
-        const imageBlob = await removeBackground(file);
-        removedBgImgUrl = URL.createObjectURL(imageBlob);
-        
-        imgEl.src = removedBgImgUrl;
-        monsterEl.classList.add('transparent-mode');
-        isBgRemoved = true;
-
-        const toggleBtn = document.getElementById('toggleBgBtn');
-        toggleBtn.style.display = 'inline-block';
-        toggleBtn.innerText = '🔄 切換為原圖';
-
-        logEl.innerText = '✨ AI 自動去背完成！準備開戰！';
-      } catch (err) {
-        console.error('去背失敗詳細原因:', err);
-        logEl.innerText = '⚠️ AI 去背無法連線（請確認網路或改用 GitHub 網址開啟），已保留原圖！';
-      }
     });
 
     function toggleOriginalImage() {
@@ -380,15 +432,66 @@
       if (e.key === '2') castSkill('THUNDER');
     });
 
-    // === 3. 連接 M5Stack USB Serial ===
+    // === 3A. 藍牙無線連接 M5Stack (Web Bluetooth API) ===
+    const BLE_SERVICE_UUID = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
+    const BLE_CHAR_UUID    = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
+
+    document.getElementById('bleConnectBtn').addEventListener('click', async () => {
+      try {
+        document.getElementById('status').innerText = '🔍 正在搜尋 PoseStrike-M5 藍牙手把...';
+        
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: 'PoseStrike-M5' }],
+          optionalServices: [BLE_SERVICE_UUID]
+        });
+
+        device.addEventListener('gattserverdisconnected', () => {
+          document.getElementById('status').innerText = '⚠️ M5Stack 藍牙已斷線，請重新點擊連接';
+          document.getElementById('bleConnectBtn').style.display = 'inline-block';
+        });
+
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+        const characteristic = await service.getCharacteristic(BLE_CHAR_UUID);
+
+        await characteristic.startNotifications();
+        characteristic.addEventListener('characteristicvaluechanged', (event) => {
+          const decoder = new TextDecoder('utf-8');
+          const line = decoder.decode(event.target.value).trim();
+          
+          document.getElementById('debugBox').innerText = '📡 藍牙收到訊號: ' + line;
+
+          try {
+            const data = JSON.parse(line);
+            if (data.event === 'ATTACK') {
+              normalAttack(data.power);
+            }
+          } catch (err) {
+            console.warn('藍牙資料解析略過:', line);
+          }
+        });
+
+        document.getElementById('status').innerText = '✅ 已透過藍牙無線連接 M5Stack！盡情揮動吧！';
+        document.getElementById('bleConnectBtn').style.display = 'none';
+        document.getElementById('connectBtn').style.display = 'none';
+        document.getElementById('debugBox').innerText = '藍牙通道已建立，等待揮擊動作...';
+
+      } catch (err) {
+        console.error('藍牙連接失敗:', err);
+        document.getElementById('status').innerText = '❌ 藍牙連接取消或失敗（請確認電腦藍牙已開啟）';
+      }
+    });
+
+    // === 3B. USB 備用連接 M5Stack (Web Serial API) ===
     document.getElementById('connectBtn').addEventListener('click', async () => {
       try {
         const port = await navigator.serial.requestPort();
         await port.open({ baudRate: 115200 });
         await port.setSignals({ dataTerminalReady: false, requestToSend: false });
 
-        document.getElementById('status').innerText = '✅ 已連接 M5Stack！揮動手把進行普通攻擊';
+        document.getElementById('status').innerText = '✅ 已透過 USB 連接 M5Stack！揮動手把進行普通攻擊';
         document.getElementById('connectBtn').style.display = 'none';
+        document.getElementById('bleConnectBtn').style.display = 'none';
         document.getElementById('debugBox').innerText = '序列埠已開啟，等待資料傳入...';
 
         const textDecoder = new TextDecoderStream();
@@ -408,28 +511,8 @@
             line = line.trim();
             if (!line) continue;
             
-            document.getElementById('debugBox').innerText = '收到原始資料: ' + line;
+            document.getElementById('debugBox').innerText = '🔌 USB 收到資料: ' + line;
 
             const startIdx = line.indexOf('{');
             const endIdx = line.lastIndexOf('}');
-            if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-              const jsonStr = line.substring(startIdx, endIdx + 1);
-              try {
-                const data = JSON.parse(jsonStr);
-                if (data.event === 'ATTACK') {
-                  normalAttack(data.power);
-                }
-              } catch (parseErr) {
-                console.warn('略過非 JSON 雜訊:', line);
-              }
-            }
-          }
-        }
-      } catch (err) {
-        alert('連接失敗：\n' + err);
-        console.error(err);
-      }
-    });
-  </script>
-</body>
-</html>
+            if (startIdx !== -1 && endIdx !== -1 && endIdx
