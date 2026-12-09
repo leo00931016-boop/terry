@@ -255,7 +255,10 @@
         const module = await import('https://esm.sh/@imgly/background-removal@1.4.5');
         const removeBackground = module.removeBackground || module.default;
         
-        const imageBlob = await removeBackground(file);
+       const imageBlob = await removeBackground(file, {
+  model: 'isnet_quint8', // 改用輕量量化模型，下載與運算速度快 4~5 倍
+  output: { format: 'image/png', quality: 0.8 }
+});
         removedBgImgUrl = URL.createObjectURL(imageBlob);
         
         imgEl.src = removedBgImgUrl;
